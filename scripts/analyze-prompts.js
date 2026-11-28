@@ -5,7 +5,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const os = require('os');
 const path = require('path');
-const { loadConfig } = require('./dashboard-metrics');
+const { loadConfig, zonedDate } = require('./dashboard-metrics');
 const { calibrate } = require('./calibration');
 const { summarizePulse } = require('./devex-pulse');
 
@@ -166,7 +166,8 @@ function analyzeTool(tool, files) {
       if (correction) stats.correctionSignals++;
       stats.evidenceRows.push({
         id: `${tool}-${sessionId}-${userOrdinal}`,
-        timestamp: row.timestamp ? row.timestamp.slice(0, 10) : 'unknown',
+        // Same timezone as the public dashboard so one prompt never lands on two different dates.
+        timestamp: zonedDate(row.timestamp, CONFIG.timeZone) || 'unknown',
         intent: classify(row.text).join(', '),
         excerpt: redactExcerpt(row.text),
         specScore: q.score,
@@ -324,7 +325,10 @@ function main() {
   }
   const report = { days: DAYS, generatedAt: new Date().toISOString(), includeEvidenceExcerpts: CONFIG.includeEvidenceExcerpts, calibration, devexPulse, tools: [analyzeTool('claude', walkJsonl(CLAUDE_DIR)), analyzeTool('codex', walkJsonl(CODEX_DIR))] };
   fs.mkdirSync(path.dirname(OUTPUT), { recursive: true });
-  fs.writeFileSync(OUTPUT, renderEvidence(report), 'utf8');
+  // Write then rename so an interrupted run cannot leave a truncated report behind.
+  const staging = `${OUTPUT}.tmp-${process.pid}`;
+  fs.writeFileSync(staging, renderEvidence(report), 'utf8');
+  fs.renameSync(staging, OUTPUT);
   console.log(`OK: wrote local-only report ${OUTPUT}`);
   for (const t of report.tools) console.log(`  ${t.tool}: ${t.sessions} sessions, ${t.prompts} prompts, spec coverage ${t.avgQuality}%`);
 }

@@ -354,7 +354,10 @@ html = replaceConst(html, 'AGG', AGG);
 html = replaceConst(html, 'COMMITS', COMMITS);
 html = replaceConst(html, 'SESS', SESS);
 html = replaceConst(html, 'OUTCOMES', OUTCOMES);
-fs.writeFileSync(INDEX_HTML, html, 'utf8');
+// Write then rename so an interrupted run cannot leave a truncated index.html that publish commits.
+const stagingHtml = `${INDEX_HTML}.tmp-${process.pid}`;
+fs.writeFileSync(stagingHtml, html, 'utf8');
+fs.renameSync(stagingHtml, INDEX_HTML);
 
 console.log(`OK — window ${START_STR} ~ ${END_STR}`);
 console.log(`  commits: ${COMMITS.length} across ${REPOS.length} repos`);

@@ -1,6 +1,6 @@
 'use strict';
 const assert = require('assert');
-const { classify, quality, isInjected, cleanUserText, redactExcerpt, render, renderEvidence } = require('./analyze-prompts');
+const { classify, quality, isInjected, cleanUserText, redactExcerpt, analyzeTool, render, renderEvidence } = require('./analyze-prompts');
 
 assert(classify('전체 프로젝트 테스트를 다시 확인해 줘').includes('검증·재확인'));
 assert(classify('기능을 구현하고 수정해 줘').includes('구현·수정'));
@@ -40,4 +40,18 @@ assert(reportHtml.includes('재사용 가능한 요청 형식'));
 assert(reportHtml.includes('AI 최종 응답에 요구할 증거 형식'));
 assert(reportHtml.includes('2311.07911'));
 assert(reportHtml.includes('10.1145/3728922'));
+// Regression guard: evidence rows must use the dashboard timezone, not the UTC date prefix.
+// 16:30Z is already the next calendar day in Asia/Seoul, so the two rules disagree on this input.
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { loadConfig, zonedDate } = require('./dashboard-metrics');
+const sampleFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ai-history-')), 'session.jsonl');
+const stamp = '2099-01-01T16:30:00Z';
+fs.writeFileSync(sampleFile, JSON.stringify({ type: 'user', timestamp: stamp, message: { role: 'user', content: [{ type: 'text', text: '테스트를 확인해 줘' }] } }) + '\n', 'utf8');
+const tz = loadConfig(path.resolve(__dirname, '..')).timeZone;
+const evidenceDate = analyzeTool('claude', [sampleFile]).evidenceRows[0].timestamp;
+assert.strictEqual(evidenceDate, zonedDate(stamp, tz));
+assert.notStrictEqual(evidenceDate, stamp.slice(0, 10), `timezone ${tz} would not distinguish UTC from local dates`);
+fs.rmSync(path.dirname(sampleFile), { recursive: true, force: true });
 console.log('PASS: prompt analysis unit checks');
