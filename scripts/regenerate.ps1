@@ -1,5 +1,6 @@
-# Regenerates index.html from local logs and, if anything changed,
-# commits and pushes to origin/main (GitHub Pages redeploys automatically).
+# Regenerates index.html from local logs and, if anything changed, shows the diff and
+# commits and pushes to origin/main only after a human types y (DESIGN.md: a human reviews
+# excerpts, paths, and identifiers before publishing; GitHub Pages redeploys on push).
 #
 # Run manually:   powershell -File scripts\regenerate.ps1
 # Or double-click scripts\publish.bat (see README.md "갱신").
@@ -18,6 +19,14 @@ git add index.html hermes-workspace-structure.html hermes-agent-architecture.htm
 $diff = git diff --cached --stat
 if ([string]::IsNullOrWhiteSpace($diff)) {
     Write-Host "No changes since last run — nothing to commit."
+    exit 0
+}
+
+Write-Host $diff
+$answer = Read-Host "Reviewed excerpts/paths/identifiers for privacy? Commit and push? (y/N)"
+if ($answer -ne "y") {
+    git reset -q
+    Write-Host "Not published. Changes stay in the working tree; staging was cleared."
     exit 0
 }
 

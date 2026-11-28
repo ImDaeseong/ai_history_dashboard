@@ -73,7 +73,7 @@ Claude Code / Codex 세션 활동과 Desktop 아래 모든 git 저장소의 커�
 | 방법 | 하는 일 |
 |---|---|
 | `scripts\regenerate.bat` 더블클릭 | `index.html` 갱신 (git 조작 없음) |
-| `scripts\publish.bat` 더블클릭 | 갱신 + 변경 시 커밋·푸시 |
+| `scripts\publish.bat` 더블클릭 | 갱신 + 변경 요약 표시 후 `y` 입력 시에만 커밋·푸시 (사람 검토 게이트) |
 | `scripts\update-dashboard.bat` 더블클릭 | `index.html` + `private-dashboard.html` 둘 다 갱신 (git 조작 없음) |
 
 터미널에서 직접 실행하려면 각각 `node scripts/regenerate.js`, `powershell -File scripts/regenerate.ps1`.
