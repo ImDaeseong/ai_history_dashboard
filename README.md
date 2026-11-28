@@ -78,6 +78,8 @@ Claude Code / Codex 세션 활동과 Desktop 아래 모든 git 저장소의 커�
 
 터미널에서 직접 실행하려면 각각 `node scripts/regenerate.js`, `powershell -File scripts/regenerate.ps1`.
 
+단위 테스트는 `scripts/*.test.js` 6개를 각각 실행합니다: `Get-ChildItem scripts\*.test.js | ForEach-Object { node --test $_.FullName }` (PowerShell).
+
 ## Pages 설정
 
 Settings → Pages → Source: `Deploy from a branch` → Branch: `main` / `/(root)`
