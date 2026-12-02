@@ -8,6 +8,7 @@ const path = require('path');
 const { loadConfig, zonedDate } = require('./dashboard-metrics');
 const { calibrate } = require('./calibration');
 const { summarizePulse } = require('./devex-pulse');
+const { scanLines } = require('./jsonl-reader');
 
 const HOME = os.homedir();
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -77,32 +78,34 @@ function cleanUserText(text) {
 }
 
 function readRows(file, tool) {
-  let raw;
-  try { raw = fs.readFileSync(file, 'utf8'); } catch { return []; }
   const rows = [];
-  for (const line of raw.split('\n')) {
-    if (!line.trim()) continue;
-    let rec;
-    try { rec = JSON.parse(line); } catch { continue; }
-    const timestamp = Date.parse(rec.timestamp || rec.message?.timestamp || rec.payload?.timestamp || '');
-    if (Number.isFinite(timestamp) && timestamp < CUTOFF) continue;
-    if (tool === 'claude') {
-      if (!['user', 'assistant'].includes(rec.type) || !rec.message) continue;
-      const role = rec.message.role;
-      const text = role === 'user' ? cleanUserText(textParts(rec.message.content, new Set(['text']))) : textParts(rec.message.content, new Set(['text']));
-      if (role === 'user' && isInjected(text)) continue;
-      rows.push({ role, text, timestamp: rec.timestamp || null, hasTool: rec.message.content?.some?.(x => x?.type === 'tool_use') || false });
-    } else if (rec.type === 'response_item' && ['user', 'assistant'].includes(rec.payload?.role)) {
-      const role = rec.payload.role;
-      const accepted = role === 'user' ? new Set(['input_text']) : new Set(['output_text']);
-      const rawText = textParts(rec.payload.content, accepted);
-      const text = role === 'user' ? cleanUserText(rawText) : rawText;
-      if (role === 'user' && isInjected(text)) continue;
-      rows.push({ role, text, timestamp: rec.timestamp || null, hasTool: false });
-    } else if (tool === 'codex' && rec.type === 'response_item' && /function_call|tool_call/.test(rec.payload?.type || '')) {
-      rows.push({ role: 'tool', text: '', timestamp: rec.timestamp || null, hasTool: true });
-    }
-  }
+  let scanResult;
+  try {
+    scanResult = scanLines(file, line => {
+      if (!line.trim()) return;
+      let rec;
+      try { rec = JSON.parse(line); } catch { return; }
+      const timestamp = Date.parse(rec.timestamp || rec.message?.timestamp || rec.payload?.timestamp || '');
+      if (Number.isFinite(timestamp) && timestamp < CUTOFF) return;
+      if (tool === 'claude') {
+        if (!['user', 'assistant'].includes(rec.type) || !rec.message) return;
+        const role = rec.message.role;
+        const text = role === 'user' ? cleanUserText(textParts(rec.message.content, new Set(['text']))) : textParts(rec.message.content, new Set(['text']));
+        if (role === 'user' && isInjected(text)) return;
+        rows.push({ role, text, timestamp: rec.timestamp || null, hasTool: rec.message.content?.some?.(x => x?.type === 'tool_use') || false });
+      } else if (rec.type === 'response_item' && ['user', 'assistant'].includes(rec.payload?.role)) {
+        const role = rec.payload.role;
+        const accepted = role === 'user' ? new Set(['input_text']) : new Set(['output_text']);
+        const rawText = textParts(rec.payload.content, accepted);
+        const text = role === 'user' ? cleanUserText(rawText) : rawText;
+        if (role === 'user' && isInjected(text)) return;
+        rows.push({ role, text, timestamp: rec.timestamp || null, hasTool: false });
+      } else if (tool === 'codex' && rec.type === 'response_item' && /function_call|tool_call/.test(rec.payload?.type || '')) {
+        rows.push({ role: 'tool', text: '', timestamp: rec.timestamp || null, hasTool: true });
+      }
+    });
+  } catch { return rows; }
+  Object.defineProperty(rows, 'skippedOversized', { value: scanResult.skippedOversized, enumerable: false });
   return rows;
 }
 
@@ -125,9 +128,10 @@ function quality(text) {
 }
 
 function analyzeTool(tool, files) {
-  const stats = { tool, sessions: 0, prompts: 0, responses: 0, chars: 0, commands: {}, intents: {}, qualitySum: 0, qualityChecks: {}, answered: 0, toolEvidence: 0, verifiedEvidence: 0, correctionSignals: 0, excludedBootstrap: 0, evidenceRows: [] };
+  const stats = { tool, sessions: 0, prompts: 0, responses: 0, chars: 0, commands: {}, intents: {}, qualitySum: 0, qualityChecks: {}, answered: 0, toolEvidence: 0, verifiedEvidence: 0, correctionSignals: 0, excludedBootstrap: 0, skippedOversizedRecords: 0, evidenceRows: [] };
   for (const file of files) {
     const rows = readRows(file, tool);
+    stats.skippedOversizedRecords += rows.skippedOversized || 0;
     if (!rows.some(r => r.role === 'user')) continue;
     stats.sessions++;
     const sessionId = crypto.createHash('sha256').update(file).digest('hex').slice(0, 10);
@@ -214,7 +218,7 @@ function render(report) {
     for (const [k,v] of Object.entries(t.qualityChecks)) checks[k]=(checks[k]||0)+v;
   }
   const avgQuality = totalPrompts ? Math.round(report.tools.reduce((s,t)=>s+t.qualitySum,0)/totalPrompts) : 0;
-  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Local AI Usage Analysis</title><style>body{font-family:system-ui,sans-serif;background:#0b1020;color:#e8edf7;margin:0;padding:28px}.wrap{max-width:1100px;margin:auto}.notice{background:#30250a;border:1px solid #806819;padding:14px;border-radius:10px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin:20px 0}.card,section{background:#151c30;border:1px solid #2a3552;border-radius:12px;padding:18px}h1,h2{margin-top:0}strong.big{font-size:30px;display:block}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:9px;border-bottom:1px solid #2a3552}.muted{color:#aab5ca}.good{color:#75df9b}.warn{color:#ffd36b}</style></head><body><div class="wrap"><h1>AI 사용·프롬프트 분석</h1><p class="notice">로컬 전용 보고서입니다. 원문 프롬프트·응답·경로는 포함하지 않습니다. 수행 품질은 로그 기반 대리지표이며 정답 여부를 보증하지 않습니다.</p><p class="muted">분석 기간: 최근 ${report.days}일 · 생성: ${esc(report.generatedAt)}</p><div class="grid"><div class="card"><span>사용자 프롬프트</span><strong class="big">${totalPrompts}</strong></div><div class="card"><span>평균 프롬프트 품질</span><strong class="big">${avgQuality}</strong></div><div class="card"><span>분석 세션</span><strong class="big">${report.tools.reduce((s,t)=>s+t.sessions,0)}</strong></div><div class="card"><span>명시적 /명령</span><strong class="big">${Object.values(commands).reduce((a,b)=>a+b,0)}</strong></div></div><section><h2>AI별 사용량</h2><table><tr><th>AI</th><th>세션</th><th>프롬프트</th><th>응답</th><th>평균 길이</th><th>품질</th><th>응답률</th><th>증거 신호</th><th>재지시 신호</th></tr>${report.tools.map(t=>`<tr><td>${t.tool}</td><td>${t.sessions}</td><td>${t.prompts}</td><td>${t.responses}</td><td>${t.avgPromptChars}자</td><td>${t.avgQuality}</td><td>${t.answerRate}%</td><td>${t.evidenceRate}%</td><td>${t.correctionSignals}</td></tr>`).join('')}</table></section><div class="grid"><section><h2>가장 많이 입력한 작업 유형</h2><table><tr><th>유형</th><th>횟수</th><th>비율</th></tr>${rows(ranked(intents),totalPrompts)}</table></section><section><h2>슬래시 명령어 순위</h2><table><tr><th>명령</th><th>횟수</th><th>비율</th></tr>${rows(ranked(commands),Object.values(commands).reduce((a,b)=>a+b,0))}</table></section></div><section><h2>프롬프트 구성요소 충족률</h2><table><tr><th>요소</th><th>포함</th><th>비율</th></tr>${rows(ranked(checks),totalPrompts)}</table><p class="muted">낮은 항목부터 보완하십시오. 좋은 요청은 목표, 대상, 완료 조건, 검증 방법, 출력 형태, 제약을 필요한 만큼 명시합니다.</p></section><section><h2>해석 시 주의</h2><ul><li>응답률은 후속 assistant 메시지 존재 여부입니다.</li><li>증거 신호는 도구 사용 또는 검증 관련 표현의 존재이며 사실 정확도 평가는 아닙니다.</li><li>재지시 신호는 다음 사용자 메시지가 “다시/아니/잘못” 등으로 시작하는 경우입니다.</li><li>실제 정답률 평가는 프로젝트 테스트, 사용자 판정 또는 별도 평가 데이터가 필요합니다.</li></ul></section></div></body></html>`;
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Local AI Usage Analysis</title><style>body{font-family:system-ui,sans-serif;background:#0b1020;color:#e8edf7;margin:0;padding:28px}.wrap{max-width:1100px;margin:auto}.notice{background:#30250a;border:1px solid #806819;padding:14px;border-radius:10px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin:20px 0}.card,section{background:#151c30;border:1px solid #2a3552;border-radius:12px;padding:18px}h1,h2{margin-top:0}strong.big{font-size:30px;display:block}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:9px;border-bottom:1px solid #2a3552}.muted{color:#aab5ca}.good{color:#75df9b}.warn{color:#ffd36b}</style></head><body><div class="wrap"><h1>AI 사용·프롬프트 분석</h1><p class="notice">로컬 전용 보고서입니다. 원문 프롬프트·응답·경로는 포함하지 않습니다. 수행 품질은 로그 기반 대리지표이며 정답 여부를 보증하지 않습니다.</p><p class="muted">분석 기간: 최근 ${report.days}일 · 생성: ${esc(report.generatedAt)}</p><div class="grid"><div class="card"><span>사용자 프롬프트</span><strong class="big">${totalPrompts}</strong></div><div class="card"><span>평균 프롬프트 품질</span><strong class="big">${avgQuality}</strong></div><div class="card"><span>분석 세션</span><strong class="big">${report.tools.reduce((s,t)=>s+t.sessions,0)}</strong></div><div class="card"><span>명시적 /명령</span><strong class="big">${Object.values(commands).reduce((a,b)=>a+b,0)}</strong></div></div><section><h2>AI별 사용량</h2><table><tr><th>AI</th><th>세션</th><th>프롬프트</th><th>응답</th><th>평균 길이</th><th>품질</th><th>응답률</th><th>검증 결과</th><th>재지시 신호</th></tr>${report.tools.map(t=>`<tr><td>${t.tool}</td><td>${t.sessions}</td><td>${t.prompts}</td><td>${t.responses}</td><td>${t.avgPromptChars}자</td><td>${t.avgQuality}</td><td>${t.answerRate}%</td><td>${t.verifiedRate}%</td><td>${t.correctionSignals}</td></tr>`).join('')}</table></section><div class="grid"><section><h2>가장 많이 입력한 작업 유형</h2><table><tr><th>유형</th><th>횟수</th><th>비율</th></tr>${rows(ranked(intents),totalPrompts)}</table></section><section><h2>슬래시 명령어 순위</h2><table><tr><th>명령</th><th>횟수</th><th>비율</th></tr>${rows(ranked(commands),Object.values(commands).reduce((a,b)=>a+b,0))}</table></section></div><section><h2>프롬프트 구성요소 충족률</h2><table><tr><th>요소</th><th>포함</th><th>비율</th></tr>${rows(ranked(checks),totalPrompts)}</table><p class="muted">낮은 항목부터 보완하십시오. 좋은 요청은 목표, 대상, 완료 조건, 검증 방법, 출력 형태, 제약을 필요한 만큼 명시합니다.</p></section><section><h2>해석 시 주의</h2><ul><li>응답률은 후속 assistant 메시지 존재 여부입니다.</li><li>검증 결과는 도구 사용과 검증 관련 표현의 동시 관측이며 사실 정확도 평가는 아닙니다.</li><li>재지시 신호는 다음 사용자 메시지가 “다시/아니/잘못” 등으로 시작하는 경우입니다.</li><li>실제 정답률 평가는 프로젝트 테스트, 사용자 판정 또는 별도 평가 데이터가 필요합니다.</li></ul></section></div></body></html>`;
 }
 
 function renderEvidenceBase(report) {
@@ -236,6 +240,7 @@ function renderEvidenceBase(report) {
 
 function renderEvidence(report) {
   const excluded = report.tools.reduce((sum, tool) => sum + tool.excludedBootstrap, 0);
+  const oversized = report.tools.reduce((sum, tool) => sum + (tool.skippedOversizedRecords || 0), 0);
   const privacyNotice = report.includeEvidenceExcerpts
     ? '요청 표본은 설정된 길이 이하로 잘리고 경로·URL·이메일·비밀값 패턴이 마스킹됩니다.'
     : '요청 표본 본문은 설정에 따라 저장하지 않으며 익명 근거 ID만 표시합니다.';
@@ -305,7 +310,7 @@ function renderEvidence(report) {
   return renderEvidenceBase(report)
     .replace('아래 근거 문장은 180자 이하로 잘리고 경로·URL·이메일·비밀값 패턴이 마스킹됩니다.', privacyNotice)
     .replace('<p class="notice">로컬 전용', `${calibrationHtml}${pulseHtml}<p class="notice">로컬 전용`)
-    .replace('개 사용자 턴</p>', `개 사용자 턴 · 제외된 대용량 컨텍스트 레코드 ${excluded}개</p>`)
+    .replace('개 사용자 턴</p>', `개 사용자 턴 · 제외된 대용량 컨텍스트 레코드 ${excluded}개 · 8MiB 안전 한도 초과 레코드 ${oversized}개</p>`)
     .replace('짧은 후속 지시에는 불리하므로 품질 점수가 아닙니다.</p>', '짧은 후속 지시에는 불리하므로 품질 점수가 아닙니다. 5,000자를 넘는 user 역할 레코드는 재주입 컨텍스트 또는 장문 자료일 가능성이 있어 평가 모집단에서 제외하고 위에 제외 수를 공개합니다.</p>')
     .replace(/<h3>형식 검증 결론<\/h3>[\s\S]*?<\/ul><\/section>/, `${researchHtml}</section>`)
     .replace('<section><h2>평가 방법과 유효성</h2>', `${guidanceHtml}<section><h2>평가 방법과 유효성</h2>`)

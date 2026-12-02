@@ -15,7 +15,7 @@
 - 익명 근거 ID와 마스킹된 요청 표본
 - 응답 존재, 도구 사용, 검증 결과, 재지시 신호를 분리한 관측 지표
 
-이 보고서는 로컬 전용이며 GitHub Pages에 게시되지 않습니다. 근거 표본은 180자로 제한하고 경로·URL·이메일·비밀값 패턴을 마스킹합니다. 5,000자를 넘는 user 역할 레코드는 재주입 컨텍스트나 장문 자료일 가능성이 있어 평가 모집단에서 제외하며 제외 수를 보고합니다. 지표는 정답률이 아니라 로그에서 관찰 가능한 미교정 휴리스틱이므로, 인간 라벨 표본과 비교하기 전까지 검증 상태를 HOLD로 표시합니다.
+이 보고서는 로컬 전용이며 GitHub Pages에 게시되지 않습니다. 근거 표본은 180자로 제한하고 경로·URL·이메일·비밀값 패턴을 마스킹합니다. JSONL은 파일 전체를 메모리에 올리지 않고 64KiB 단위로 읽으며, 단일 레코드가 8MiB를 넘으면 제외 수를 보고합니다. 5,000자를 넘는 user 역할 레코드는 재주입 컨텍스트나 장문 자료일 가능성이 있어 평가 모집단에서 제외하며 제외 수를 보고합니다. 지표는 정답률이 아니라 로그에서 관찰 가능한 미교정 휴리스틱이므로, 인간 라벨 표본과 비교하기 전까지 검증 상태를 HOLD로 표시합니다.
 
 Claude Code / Codex 세션 활동과 Desktop 아래 모든 git 저장소의 커밋 활동을 한눈에 보는 정적 HTML 대시보드.
 
@@ -78,7 +78,7 @@ Claude Code / Codex 세션 활동과 Desktop 아래 모든 git 저장소의 커�
 
 터미널에서 직접 실행하려면 각각 `node scripts/regenerate.js`, `powershell -File scripts/regenerate.ps1`.
 
-단위 테스트는 `scripts/*.test.js` 6개를 각각 실행합니다: `Get-ChildItem scripts\*.test.js | ForEach-Object { node --test $_.FullName }` (PowerShell).
+단위 테스트는 `scripts/*.test.js` 7개를 각각 실행합니다: `Get-ChildItem scripts\*.test.js | ForEach-Object { node --test $_.FullName }` (PowerShell).
 
 ## Pages 설정
 

@@ -17,6 +17,7 @@ const { execFileSync } = require('child_process');
 const { isEmptyRepoError } = require('./git-empty-repo');
 const { loadConfig, zonedDate, loadOutcomeStates, summarizeOutcomes } = require('./dashboard-metrics');
 const { escapeForScriptEmbed } = require('./safe-embed');
+const { scanLines } = require('./jsonl-reader');
 
 const HOME = os.homedir();
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -244,14 +245,17 @@ function buildAGG() {
 // ---------- 2. Sessions (SESS) ----------
 // Session timestamps are converted to the configured IANA time zone before
 // bucketing so session and git activity share one local-calendar boundary.
-function firstTimestampDate(filePath) {
-  const text = fs.readFileSync(filePath, 'utf8');
-  const lines = text.split('\n');
-  for (const line of lines) {
+function summarizeClaudeSession(filePath) {
+  let date = null;
+  let lines = 0;
+  const result = scanLines(filePath, line => {
+    if (!line.trim()) return;
+    lines++;
+    if (date) return;
     const m = line.match(/"timestamp":"([^"]+)"/);
-    if (m) return zonedDate(m[1], CONFIG.timeZone);
-  }
-  return null;
+    if (m) date = zonedDate(m[1], CONFIG.timeZone);
+  });
+  return { date, lines: lines + result.skippedOversized, skippedOversized: result.skippedOversized };
 }
 
 function collectClaudeCodeSessions() {
@@ -267,10 +271,11 @@ function collectClaudeCodeSessions() {
     for (const f of fs.readdirSync(dir)) {
       if (!f.endsWith('.jsonl')) continue;
       const full = path.join(dir, f);
-      let date;
-      try { date = firstTimestampDate(full); } catch { continue; }
+      let summary;
+      try { summary = summarizeClaudeSession(full); } catch { continue; }
+      const { date, lines } = summary;
       if (!date || date < START_STR || date > END_STR) continue;
-      const lines = fs.readFileSync(full, 'utf8').split('\n').filter(Boolean).length;
+      if (summary.skippedOversized > 0) discoveryNotes.push(`skipped ${summary.skippedOversized} oversized JSONL record(s) in ${full}`);
       rows.push({ tool: 'claude-code', date, label, lines });
     }
   }
@@ -283,17 +288,17 @@ function collectCodexSessions() {
     collectFailures.push(`Codex session index not found: ${CODEX_SESSION_INDEX}`);
     return rows;
   }
-  const text = fs.readFileSync(CODEX_SESSION_INDEX, 'utf8');
-  for (const line of text.split('\n')) {
-    if (!line.trim()) continue;
+  const result = scanLines(CODEX_SESSION_INDEX, line => {
+    if (!line.trim()) return;
     let rec;
-    try { rec = JSON.parse(line); } catch { continue; }
-    if (!rec.updated_at) continue;
+    try { rec = JSON.parse(line); } catch { return; }
+    if (!rec.updated_at) return;
     const date = zonedDate(rec.updated_at, CONFIG.timeZone);
-    if (!date) continue;
-    if (date < START_STR || date > END_STR) continue;
+    if (!date) return;
+    if (date < START_STR || date > END_STR) return;
     rows.push({ tool: 'codex', date, label: rec.thread_name || '(untitled)', lines: 0 });
-  }
+  });
+  if (result.skippedOversized > 0) discoveryNotes.push(`skipped ${result.skippedOversized} oversized JSONL record(s) in ${CODEX_SESSION_INDEX}`);
   return rows;
 }
 
