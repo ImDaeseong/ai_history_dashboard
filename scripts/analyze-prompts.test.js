@@ -1,5 +1,7 @@
 'use strict';
 const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
 const { classify, quality, isInjected, cleanUserText, redactExcerpt, analyzeTool, render, renderEvidence } = require('./analyze-prompts');
 
 assert(classify('전체 프로젝트 테스트를 다시 확인해 줘').includes('검증·재확인'));
@@ -18,6 +20,9 @@ assert(!redacted.includes('sk-abcdefghijklmnop'));
 // 정규화하는 슬래시 경로(C:/Users/...)는 그대로 새어나갔다.
 const redactedSlash = redactExcerpt('open C:/Users/person/secret.txt now', 180);
 assert(!redactedSlash.includes('person'), `forward-slash path leaked: ${redactedSlash}`);
+const publicDashboard = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+const leakedWindowsUserPath = /[A-Za-z]:\\\\Users\\\\/i.test(publicDashboard) || /[A-Za-z]:\/Users\//i.test(publicDashboard);
+assert(!leakedWindowsUserPath, 'public dashboard leaked a Windows user path');
 const secret = 'PRIVATE_PROMPT_SHOULD_NOT_APPEAR';
 const html = render({ days: 30, generatedAt: '2026-09-07', tools: [{tool:'claude',sessions:1,prompts:1,responses:1,avgPromptChars:10,avgQuality:80,answerRate:100,toolRate:100,verifiedRate:100,correctionSignals:0,intents:{'검증·재확인':1},commands:{'/verify':1},qualityChecks:{'목표 명확성':1},qualitySum:80}] });
 assert(!html.includes(secret));
@@ -43,9 +48,7 @@ assert(reportHtml.includes('2311.07911'));
 assert(reportHtml.includes('10.1145/3728922'));
 // Regression guard: evidence rows must use the dashboard timezone, not the UTC date prefix.
 // 16:30Z is already the next calendar day in Asia/Seoul, so the two rules disagree on this input.
-const fs = require('fs');
 const os = require('os');
-const path = require('path');
 const { loadConfig, zonedDate } = require('./dashboard-metrics');
 const sampleFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ai-history-')), 'session.jsonl');
 const stamp = '2099-01-01T16:30:00Z';
